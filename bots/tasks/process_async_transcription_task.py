@@ -1,3 +1,4 @@
+import os
 import logging
 
 from celery import shared_task
@@ -14,8 +15,10 @@ def create_utterances_for_transcription(async_transcription):
 
     # Get all the audio chunks for the recording
     # then create utterances for each audio chunk
+    # Use defer() to exclude large audio_blob field and iterator() to stream results
+    # instead of loading all chunks into memory at once (can be >1GB of audio data)
     utterance_task_delay_seconds = 0
-    for audio_chunk in recording.audio_chunks.all():
+    for audio_chunk in recording.audio_chunks.defer("audio_blob").iterator(chunk_size=100):
         utterance = Utterance.objects.create(
             source=Utterance.Sources.PER_PARTICIPANT_AUDIO,
             recording=recording,
@@ -27,7 +30,7 @@ def create_utterances_for_transcription(async_transcription):
         )
 
         # Spread out the utterance tasks a bit
-        process_utterance.apply_async(args=[utterance.id], countdown=utterance_task_delay_seconds)
+        process_utterance.apply_async(args=[utterance.id], countdown=utterance_task_delay_seconds, queue=os.getenv("CUSTOM_QUEUE_NAME", "celery"))
         utterance_task_delay_seconds += 1
 
     # After the utterances have been created and queued for transcription, set the recording artifact to in progress
@@ -59,7 +62,7 @@ def check_for_transcription_completion(async_transcription):
 
     # An in progress utterance exists and we haven't timed out, so we need to check again in 1 minute
     logger.info(f"Checking for transcription completion for recording artifact {async_transcription.id} again in 1 minute")
-    process_async_transcription.apply_async(args=[async_transcription.id], countdown=60)
+    process_async_transcription.apply_async(args=[async_transcription.id], countdown=60, queue=os.getenv("CUSTOM_QUEUE_NAME", "celery"))
 
 
 @shared_task(

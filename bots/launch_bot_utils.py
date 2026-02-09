@@ -20,6 +20,7 @@ def launch_bot(bot):
             bot_cpu_request=bot.cpu_request(),
             add_webpage_streamer=bot.should_launch_webpage_streamer(),
             add_persistent_storage=bot.reserve_additional_storage(),
+            bot_pod_spec_type=bot.bot_pod_spec_type,
         )
         logger.info(f"Bot {bot.object_id} ({bot.id}) launched via Kubernetes: {create_pod_result}")
         if not create_pod_result.get("created"):
@@ -39,4 +40,5 @@ def launch_bot(bot):
         # Default to launching bot via celery
         from .tasks.run_bot_task import run_bot
 
-        run_bot.delay(bot.id)
+        queue_name = bot.queue_name or "celery"
+        run_bot.apply_async(args=[bot.id], queue=queue_name )
